@@ -4,7 +4,10 @@ lockfileVersion: '9.0'
 importers:
 
   .:
-    configDependencies: {}
+    configDependencies:
+      '@pnpm/plugin-trusted-deps':
+        specifier: ^0.2.2
+        version: 0.2.2
     packageManagerDependencies:
       pnpm:
         specifier: 12.16.1
@@ -89,6 +92,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@pnpm/plugin-trusted-deps@0.2.2':
+    resolution: {integrity: sha512-+ZupiXKJhW2fbSilfyRp+wrAY54MKg+c0JWSFGdeb/y9bUoYN5u4XLOZ0Txk7O2bBa6NMhWrX5mwmsHP3/nm9Q==}
+
   pnpm@12.16.1:
     resolution: {integrity: sha512-CR0d7nknV1Zhsl2rPCrjHK/BxU1rce1qZgDPDByxBDSkR+rhQBXxsj4ua+3u1535SpMuIWTSgyKA3OP7MvZW0Q==}
     engines: {node: '>=18'}
@@ -137,6 +143,8 @@ snapshots:
 
   '@pnpm/exe.win32-x64@12.16.1':
     optional: true
+
+  '@pnpm/plugin-trusted-deps@0.2.2': {}
 
   pnpm@12.16.1:
     optionalDependencies:

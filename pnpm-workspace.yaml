@@ -1,0 +1,2 @@
+configDependencies:
+  "@pnpm/plugin-trusted-deps": ^0.2.2
