@@ -1,6 +1,6 @@
 {
   "name": "cross-promises",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "跨平台 Promise 化的 API",
   "keywords": [
     "uni-app",
