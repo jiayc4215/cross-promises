@@ -1,6 +1,10 @@
 {
   "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
   "extends": ["ultracite/biome/core"],
+  // 小程序运行时注入的全局对象，platform.js 在缺少 globalThis 时会直接探测它们。
+  "javascript": {
+    "globals": ["uni", "wx", "getApp"]
+  },
   // src/index.js 是包的公共入口，刻意用 re-export 聚合 150+ 个 API 模块。
   // 只对该文件关闭 noBarrelFile，其余模块仍受该规则约束。
   "overrides": [

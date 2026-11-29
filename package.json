@@ -73,5 +73,6 @@
   "publishConfig": {
     "access": "public",
     "registry": "https://registry.npmjs.org/"
-  }
+  },
+  "miniprogram": "./dist/index.miniprogram.js"
 }

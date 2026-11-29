@@ -19,9 +19,24 @@
  *   withPlatform(custom, () => doSomething());  // 同步作用域内临时切换
  */
 
-const GLOBAL = typeof globalThis === "object" ? globalThis : {};
-
 // 原生全局对象在「调用时」读取，兼容平台对象晚于本模块加载才注入的场景。
+// 部分低版本 iOS 真机没有 globalThis，此时回退为直接探测全局 wx / uni，
+// 否则 GLOBAL 退化成空对象，自动检测与 setPlatform("wx") 都会失败。
+function detectGlobal() {
+  if (typeof globalThis === "object") {
+    return globalThis;
+  }
+  if (typeof wx !== "undefined") {
+    return { wx };
+  }
+  if (typeof uni !== "undefined") {
+    return { uni };
+  }
+  return {};
+}
+
+const GLOBAL = detectGlobal();
+
 // 此后模块内出现的 `uni` 一律指本文件导出的代理，不会与全局 uni 冲突。
 
 /**
