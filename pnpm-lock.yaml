@@ -165,14 +165,13 @@ settings:
 importers:
 
   .:
-    dependencies:
-      bumpp:
-        specifier: ^12.3.0
-        version: 12.3.0
     devDependencies:
       '@biomejs/biome':
         specifier: ^2.5.15
         version: 2.6.9
+      bumpp:
+        specifier: ^12.3.0
+        version: 12.3.0
       husky:
         specifier: ^9.1.7
         version: 9.1.7
