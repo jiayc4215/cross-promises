@@ -46,11 +46,9 @@
     "release": "bumpp --all",
     "test": "node --test"
   },
-  "dependencies": {
-    "bumpp": "^12.3.0"
-  },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
+    "bumpp": "^12.3.0",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "tsdown": "^0.23.7",
