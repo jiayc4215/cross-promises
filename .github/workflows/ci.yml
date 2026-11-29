@@ -1,0 +1,73 @@
+# 工作流名称
+name: CI
+
+# 工作流触发条件
+on:
+  # 推送代码到 main 分支时触发
+  push:
+    branches:
+      - main
+
+  # 创建或更新目标分支为 main 的 Pull Request 时触发
+  pull_request:
+    branches:
+      - main
+
+  # GitHub 合并队列创建合并组时触发
+  merge_group: {}
+
+jobs:
+  # 定义测试任务
+  test:
+    # 配置多环境测试矩阵
+    strategy:
+      matrix:
+        # 在 Ubuntu、macOS、Windows 三种操作系统上运行
+        os: [ ubuntu-latest, macos-latest, windows-latest ]
+
+        # 分别使用 Node.js 22、24、26 进行测试
+        node_version: [ 22, 24, 26 ]
+
+      # 某个环境失败时，不自动取消其他矩阵任务
+      fail-fast: false
+
+    # 使用矩阵指定的操作系统运行任务
+    runs-on: ${{ matrix.os }}
+
+    # 任务执行步骤
+    steps:
+      # 统一 Git 的换行符处理行为
+      - name: Set git to use LF
+        run: |
+          # 禁用 Git 自动转换 CRLF 和 LF
+          git config --global core.autocrlf false
+
+          # 将 Git 默认行尾设置为 LF
+          git config --global core.eol lf
+
+      # 检出仓库代码
+      - uses: actions/checkout@v7
+        with:
+          # 获取完整 Git 历史记录
+          fetch-depth: 0
+
+      # 配置 pnpm 和 Node.js 运行环境
+      - name: Setup pnpm and Node.js
+        uses: pnpm/setup@v3
+        with:
+          # 启用依赖缓存，加快后续工作流运行
+          cache: true
+
+          # 要求项目存在锁文件
+          require-lockfile: true
+
+          # 根据测试矩阵选择 Node.js 版本
+          runtime: node@${{ matrix.node_version }}
+
+      # 执行项目构建，检查是否能够正常打包
+      - name: Build
+        run: pnpm run build
+
+      # 执行代码规范检查
+      - name: Check
+        run: pnpm run check
