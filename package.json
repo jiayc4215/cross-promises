@@ -1,6 +1,6 @@
 {
   "name": "cross-promises",
-  "version": "1.0.0",
+  "version": "0.0.0",
   "description": "跨平台 Promise 化的 API",
   "keywords": [
     "uni-app",
@@ -42,7 +42,12 @@
     "check": "ultracite check",
     "fix": "ultracite fix",
     "prepare": "husky",
+    "prepublishOnly": "pnpm run build",
+    "release": "bumpp --all",
     "test": "node --test"
+  },
+  "dependencies": {
+    "bumpp": "^12.3.0"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
