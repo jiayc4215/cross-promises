@@ -34,9 +34,19 @@ export const WX_HINTS = {
   configMTLS: "仅 App 端支持，mTLS 请在服务端配置",
   createPushMessage: "小程序请用订阅消息（requestSubscribeMessage）",
   getCheckBoxState: "一键登录（App 端）专属能力",
+  getFileInfo:
+    "微信原生没有对应接口，可通过 wx.getFileSystemManager() 操作文件",
   getProvider: "uni-app 自有 API，原生 wx 无对应实现",
   getPushClientId: "uni-push 2.0 客户端 API，原生 wx 无对应实现",
+  getSavedFileInfo:
+    "uni-app 本地持久文件 API，微信原生请使用 wx.getFileSystemManager()",
+  getSavedFileList:
+    "uni-app 本地持久文件 API，微信原生请使用 wx.getFileSystemManager()",
   preLogin: "一键登录（App 端）专属能力",
+  removeSavedFile:
+    "uni-app 本地持久文件 API，微信原生请使用 wx.getFileSystemManager()",
+  saveFile:
+    "uni-app 本地持久文件 API，微信原生请使用 wx.getFileSystemManager()",
   share: "微信请用 onShareAppMessage / button open-type=share",
   shareWithSystem: "仅 App 端支持",
   vibrate: "微信请用 vibrateShort / vibrateLong",
@@ -121,25 +131,78 @@ function autoDetect() {
 // null = 自动检测；否则是一个返回平台描述的 resolver（支持惰性工厂）
 let resolver = null;
 
-/** 设置当前平台；auto / 空值返回 null，其余返回解析后的平台描述 */
-export function setPlatform(input) {
-  // 显式写出 null / undefined，避免 `== null` 被 lint 禁止，同时保留两者都视为「空值」的语义
+function createResolver(input) {
   if (input === null || input === undefined || input === "auto") {
-    resolver = null;
     return null;
   }
   if (typeof input === "function") {
-    resolver = () => normalize(input());
-  } else {
-    const platform = normalize(input);
-    resolver = () => platform;
+    return () => normalize(input());
   }
-  return getPlatform();
+  const platform = normalize(input);
+  return () => platform;
+}
+
+/** 设置当前平台；auto / 空值返回 null，其余返回解析后的平台描述 */
+export function setPlatform(input) {
+  resolver = createResolver(input);
+  return resolver ? getPlatform() : null;
+}
+
+/** 恢复 uni / wx 自动检测 */
+export function resetPlatform() {
+  resolver = null;
+  return null;
+}
+
+/** 在同步回调期间临时切换平台，并在结束或抛错时恢复原配置 */
+export function withPlatform(input, callback) {
+  if (typeof callback !== "function") {
+    throw new TypeError("[promise] withPlatform 需要一个回调函数");
+  }
+  const previousResolver = resolver;
+  resolver = createResolver(input);
+  try {
+    return callback();
+  } finally {
+    resolver = previousResolver;
+  }
 }
 
 /** 返回当前平台描述 { name, api, aliases, hints } */
 export function getPlatform() {
   return resolver ? resolver() : autoDetect();
+}
+
+function supportsApi(platform, name) {
+  if (typeof name !== "string") {
+    return false;
+  }
+  const key = platform.aliases?.[name] ?? name;
+  if (typeof platform.api?.[key] === "function") {
+    return true;
+  }
+  return (
+    name === "getApp" &&
+    (platform.name === "uni" || platform.name === "wx") &&
+    typeof GLOBAL.getApp === "function"
+  );
+}
+
+/** 检查当前平台对象是否提供指定 API */
+export function hasPlatformApi(name) {
+  return supportsApi(getPlatform(), name);
+}
+
+/** 检查 API 在当前运行环境是否可用，支持时使用平台的 canIUse() 做版本检测 */
+export function canUsePlatformApi(name) {
+  const platform = getPlatform();
+  if (!supportsApi(platform, name)) {
+    return false;
+  }
+  const canIUse = platform.api?.canIUse;
+  return typeof canIUse === "function"
+    ? Boolean(canIUse.call(platform.api, name))
+    : true;
 }
 
 function resolveMethod(platform, name) {
@@ -149,7 +212,11 @@ function resolveMethod(platform, name) {
     return { fn: raw.bind(platform.api) };
   }
   // getApp 是框架级全局函数，不属于 wx / uni 对象
-  if (name === "getApp" && typeof GLOBAL.getApp === "function") {
+  if (
+    name === "getApp" &&
+    (platform.name === "uni" || platform.name === "wx") &&
+    typeof GLOBAL.getApp === "function"
+  ) {
     return { fn: GLOBAL.getApp };
   }
   return { fn: undefined, hint: platform.hints?.[name] };
