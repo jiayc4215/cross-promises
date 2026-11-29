@@ -1,0 +1,18 @@
+{
+  "$schema": "./node_modules/@biomejs/biome/configuration_schema.json",
+  "extends": ["ultracite/biome/core"],
+  // src/index.js 是包的公共入口，刻意用 re-export 聚合 150+ 个 API 模块。
+  // 只对该文件关闭 noBarrelFile，其余模块仍受该规则约束。
+  "overrides": [
+    {
+      "includes": ["src/index.js"],
+      "linter": {
+        "rules": {
+          "performance": {
+            "noBarrelFile": "off"
+          }
+        }
+      }
+    }
+  ]
+}

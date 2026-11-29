@@ -1,0 +1,9 @@
+import { uni } from "../platform";
+import { promisify } from "../utils";
+
+/**
+ * 分享
+ *
+ * 文档 https://uniapp.dcloud.net.cn/api/plugins/share?id=share
+ */
+export const share = promisify(uni.share);

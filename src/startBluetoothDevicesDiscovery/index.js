@@ -1,0 +1,11 @@
+import { uni } from "../platform";
+import { promisify } from "../utils";
+
+/**
+ * 开始搜索附近的蓝牙设备
+ *
+ * 文档 https://uniapp.dcloud.net.cn/api/system/bluetooth?id=startbluetoothdevicesdiscovery
+ */
+export const startBluetoothDevicesDiscovery = promisify(
+  uni.startBluetoothDevicesDiscovery
+);
