@@ -12,6 +12,14 @@
     "api",
     "wx"
   ],
+  "homepage": "https://github.com/jiayc4215/cross-promises",
+  "bugs": {
+    "url": "https://github.com/jiayc4215/cross-promises/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jiayc4215/cross-promises.git"
+  },
   "license": "MIT",
   "author": {
     "name": "Mr.Jia",
@@ -42,5 +50,25 @@
     "lint-staged": "^17.6.3",
     "tsdown": "^0.23.7",
     "ultracite": "^8.0.2"
+  },
+  "packageManager": "pnpm@12.16.1",
+  "engines": {
+    "node": ">=14.18"
+  },
+  "devEngines": {
+    "runtime": {
+      "name": "node",
+      "version": "26",
+      "onFail": "warn"
+    },
+    "packageManager": {
+      "name": "pnpm",
+      "version": "12.16.1",
+      "onFail": "warn"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
   }
 }
