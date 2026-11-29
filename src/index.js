@@ -151,4 +151,5 @@ export * from "./utils";
 export * from "./vibrate";
 export * from "./vibrateLong";
 export * from "./vibrateShort";
+export { default as WxRequest } from "./WxRequest";
 export * from "./writeBLECharacteristicValue";

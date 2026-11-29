@@ -1,12 +1,36 @@
 {
-  "name": "test",
+  "name": "cross-promises",
   "version": "1.0.0",
-  "description": "",
-  "license": "ISC",
-  "author": "",
+  "description": "跨平台 Promise 化的 API",
+  "keywords": [
+    "uni-app",
+    "uniapp",
+    "uni",
+    "promisify",
+    "promise",
+    "promisified",
+    "api",
+    "wx"
+  ],
+  "license": "MIT",
+  "author": {
+    "name": "Mr.Jia",
+    "email": "jiagongzi0625@gmail.com"
+  },
   "type": "module",
-  "main": "index.js",
+  "exports": {
+    ".": {
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.mjs",
+  "files": [
+    "dist"
+  ],
   "scripts": {
+    "build": "tsdown",
     "check": "ultracite check",
     "fix": "ultracite fix",
     "prepare": "husky",
@@ -16,6 +40,7 @@
     "@biomejs/biome": "^2.5.15",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
+    "tsdown": "^0.23.7",
     "ultracite": "^8.0.2"
   }
 }
