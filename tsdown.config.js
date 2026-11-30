@@ -1,17 +1,29 @@
-import { copyFile } from "node:fs/promises";
 import { defineConfig } from "tsdown";
 
-// 微信「构建 npm」只稳定识别 .js 入口，而 package.json 的 "type": "module"
-// 让 .js 在 Node 里被视为 ESM，因此单独产出一份 CJS 副本供 miniprogram 字段指向。
-const MINIPROGRAM_ENTRY = "dist/index.miniprogram.js";
-
+// 微信「构建 npm」的入口规则（见开发者工具 packNpm 实现）：
+// 1. package.json 的 "miniprogram" 字段必须是**目录**，工具会把该目录整个拷进
+//    miniprogram_npm/<pkg>/，也就是说目录根下必须有 index.js；指向文件会被忽略。
+// 2. 忽略后回退到 "main"，并且会无条件补 ".js" 后缀（dist/index.cjs →
+//    dist/index.cjs.js），于是报 “Npm package entry file not found”。
+// 因此单独产出一份 CJS 单文件 bundle 到 dist/miniprogram/index.js。
 const extensions = { cjs: ".cjs", es: ".mjs" };
 
-export default defineConfig({
-  dts: false,
-  entry: "./src/index.js",
-  format: ["esm", "cjs"],
-  target: "es2017",
-  outExtensions: ({ format }) => ({ js: extensions[format] }),
-  onSuccess: () => copyFile("dist/index.cjs", MINIPROGRAM_ENTRY),
-});
+export default defineConfig([
+  {
+    dts: false,
+    entry: "./src/index.js",
+    format: ["esm", "cjs"],
+    target: "es2017",
+    outExtensions: ({ format }) => ({ js: extensions[format] }),
+  },
+  {
+    dts: false,
+    entry: "./src/index.js",
+    format: ["cjs"],
+    target: "es2017",
+    outDir: "dist/miniprogram",
+    // 小程序只认 .js，且该文件由微信 npm 构建直接拷走，不经过 Node 的模块解析
+    outExtensions: () => ({ js: ".js" }),
+    clean: false,
+  },
+]);

@@ -74,5 +74,5 @@
     "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
-  "miniprogram": "./dist/index.miniprogram.js"
+  "miniprogram": "./dist/miniprogram"
 }
