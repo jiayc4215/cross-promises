@@ -22,6 +22,8 @@ export default defineConfig([
     format: ["cjs"],
     target: "es2017",
     outDir: "dist/miniprogram",
+    // 小程序包体积不经过 gzip，直接受益于压缩；小程序运行时也不需要可读的产物
+    minify: true,
     // 小程序只认 .js，且该文件由微信 npm 构建直接拷走，不经过 Node 的模块解析
     outExtensions: () => ({ js: ".js" }),
     clean: false,

@@ -25,6 +25,7 @@
     "name": "Mr.Jia",
     "email": "jiagongzi0625@gmail.com"
   },
+  "sideEffects": false,
   "type": "module",
   "exports": {
     ".": {
