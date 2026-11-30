@@ -25,13 +25,13 @@ pnpm install
 
 常用命令：
 
-| 命令           | 说明                                            |
-| -------------- | ----------------------------------------------- |
-| `pnpm test`    | 使用 Node 内置测试运行器执行 `test/` 下的测试   |
-| `pnpm check`   | 使用 Ultracite / Biome 检查格式与 lint          |
-| `pnpm fix`     | 自动修复可修复的格式与 lint 问题                |
-| `pnpm build`   | 使用 tsdown 构建 ESM 与 CJS 产物到 `dist/`      |
-| `pnpm release` | 使用 bumpp 更新版本并创建 tag，供维护者发布使用 |
+| 命令           | 说明                                                                               |
+| -------------- | ---------------------------------------------------------------------------------- |
+| `pnpm test`    | 使用 Node 内置测试运行器执行 `test/` 下的测试                                      |
+| `pnpm check`   | 使用 Ultracite / Biome 检查格式与 lint                                             |
+| `pnpm fix`     | 自动修复可修复的格式与 lint 问题                                                   |
+| `pnpm build`   | 使用 tsdown 构建 `dist/index.mjs`、`dist/index.cjs` 与 `dist/miniprogram/index.js` |
+| `pnpm release` | 使用 bumpp 更新版本并创建 tag，供维护者发布使用                                    |
 
 提交前至少运行：
 
@@ -48,17 +48,36 @@ pnpm build
 ├── src/
 │   ├── index.js          # 公共入口，按字母序导出 API
 │   ├── platform.js       # uni / wx / 自定义平台的惰性代理与能力检测
-│   ├── utils.js          # Promise 封装与 task 方法挂载工具
+│   ├── utils.js          # promisify、noop、mountTaskMethodToPromise
 │   ├── WxRequest/        # 独立请求客户端
 │   └── <apiName>/        # 每个 API 一个目录，入口为 index.js
-├── test/                 # node:test 测试
-├── .github/workflows/    # 发布工作流
+├── test/
+│   ├── platform.test.js  # 平台层测试
+│   └── wx-request.test.js # 请求客户端测试
+├── .github/workflows/
+│   ├── ci.yml            # 构建与规范检查（多系统 × 多 Node 版本）
+│   └── release.yml       # 打 tag 后创建 Release 并发布 npm
 ├── biome.jsonc           # Biome / Ultracite 配置
 ├── tsdown.config.js      # 构建配置
+├── pnpm-workspace.yaml   # pnpm 工作区与依赖构建白名单
 └── package.json
 ```
 
 `dist/` 是构建产物，不应手动修改或提交。
+
+## 构建产物
+
+`pnpm build` 由 `tsdown.config.js` 的两份配置生成，入口同为 `src/index.js`：
+
+| 产物                        | 用途                                               |
+| --------------------------- | -------------------------------------------------- |
+| `dist/index.mjs`            | ESM 入口，对应 `exports.import` / `module`，不压缩 |
+| `dist/index.cjs`            | CJS 入口，对应 `exports.require` / `main`，不压缩  |
+| `dist/miniprogram/index.js` | 微信「构建 npm」专用单文件 CJS，已压缩             |
+
+微信开发者工具的「构建 npm」只接受**目录**作为 `package.json` 的 `miniprogram` 字段，会把该目录整体拷贝到 `miniprogram_npm/<包名>/`，因此 `dist/miniprogram/` 根下必须有 `index.js`。若字段指向文件，工具会忽略它并回退到 `main`，还会无条件追加 `.js` 后缀（`index.cjs.js`），导致「Npm package entry file not found」。修改该配置后，请用真实小程序项目执行一次「构建 npm」验证。
+
+`dist/index.mjs` / `dist/index.cjs` 保持不压缩：它们通常还会经 uni-app 或业务打包器二次处理。小程序包体积不经过 gzip，所以小程序产物直接压缩。
 
 ## 新增 API 封装
 
@@ -83,6 +102,7 @@ export const <apiName> = promisify(uni.<apiName>);
 2. 如 API 在微信原生端不存在，在 `src/platform.js` 的 `WX_HINTS` 中补充可行的替代建议。
 3. 为新逻辑或兼容分支添加 `node:test` 测试；测试不应依赖真实小程序运行环境，应通过 `setPlatform()` 注入 mock 平台。
 4. 查阅官方文档，确认参数、回调值、端与基础库限制没有被封装改变。
+5. 在 `README.md` 的「支持的 API」中按分类补上 API 名称，并同步更新导出口径（当前 167 条）；在 `CHANGELOG.md` 的「未发布」中记录变更。
 
 ### task API
 
@@ -101,7 +121,7 @@ API 模块必须从 `src/platform.js` 导入 `uni` 代理，不能直接读取�
 ## 测试与代码风格
 
 - 使用 ESM JavaScript，保持既有 2 空格缩进和双引号风格。
-- 新测试放在 `test/`，使用 `node:assert/strict` 和 `node:test`。
+- 新测试放在 `test/`，使用 `node:assert/strict` 和 `node:test`；测试文件由 `pnpm test`（`node --test`）自动发现。
 - 修改平台状态或全局 `uni` / `wx` 时，务必在测试结束后调用 `resetPlatform()` 并恢复全局状态，避免污染后续测试。
 - 仅在必要时添加注释；保留已有的兼容性说明和 Biome 忽略注释，除非同时消除其根因。
 
@@ -122,4 +142,10 @@ docs: clarify platform selection
 
 ## 发布说明
 
-发布仅由维护者执行。推送匹配 `v*` 的 tag 会触发 `.github/workflows/release.yml`：工作流创建 GitHub Release，并将包发布到 npm。npm 发布使用可信发布者（OIDC）配置；贡献者无需在仓库中添加或提交 npm token。
+发布仅由维护者执行：
+
+1. 运行 `pnpm release`，bumpp 会更新 `package.json` 版本、提交并创建 `v*` tag。
+2. 推送提交与 tag（`git push --follow-tags`）。
+3. 推送匹配 `v*` 的 tag 会触发 `.github/workflows/release.yml`：工作流用 `changelogithub` 创建 GitHub Release，并执行 `pnpm -r publish` 发布到 npm。npm 发布使用可信发布者（OIDC）配置；贡献者无需在仓库中添加或提交 npm token。
+
+CI（`.github/workflows/ci.yml`）在推送到 `main`、提交 PR 和合并队列时执行 `pnpm build` 与 `pnpm check`；`pnpm test` 请在本地提交前自行执行。
