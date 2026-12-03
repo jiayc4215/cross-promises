@@ -1,6 +1,6 @@
 {
   "name": "cross-promises",
-  "version": "0.0.6",
+  "version": "1.0.0",
   "description": "跨平台 API 的惰性 Promise 代理",
   "keywords": [
     "uni-app",
