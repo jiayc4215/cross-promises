@@ -1,6 +1,6 @@
 # 贡献指南
 
-感谢你对 `cross-promises` 的关注。本项目为 uni-app 和微信小程序 API 提供 Promise 化封装，并支持在运行时选择 `uni`、`wx` 或自定义平台对象。
+感谢你对 `cross-promises` 的关注。本项目通过惰性代理把 uni-app 和微信小程序的回调式 API 变成 Promise，并支持在运行时选择 `uni` 或 `wx`。
 
 提交新功能或较大改动前，请先查看 [已有 issue](https://github.com/jiayc4215/cross-promises/issues)。对于 API 行为变化或新能力，建议先创建 issue 说明使用场景和方案。
 
@@ -46,12 +46,13 @@ pnpm build
 ```text
 .
 ├── src/
-│   ├── index.js          # 公共入口，按字母序导出 API
-│   ├── platform.js       # uni / wx / 自定义平台的惰性代理与能力检测
-│   ├── utils.js          # promisify、noop、mountTaskMethodToPromise
-│   ├── WxRequest/        # 独立请求客户端
-│   └── <apiName>/        # 每个 API 一个目录，入口为 index.js
+│   ├── index.js          # 公共入口，导出 api 与平台工具
+│   ├── api.js            # 动态 Promise 代理与接口形态判定
+│   ├── platform.js       # uni / wx 惰性代理与能力检测
+│   ├── utils.js          # mountTaskMethodToPromise
+│   └── WxRequest/        # 独立请求客户端
 ├── test/
+│   ├── api.test.js       # 动态代理测试
 │   ├── platform.test.js  # 平台层测试
 │   └── wx-request.test.js # 请求客户端测试
 ├── .github/workflows/
@@ -79,50 +80,48 @@ pnpm build
 
 `dist/index.mjs` / `dist/index.cjs` 保持不压缩：它们通常还会经 uni-app 或业务打包器二次处理。小程序包体积不经过 gzip，所以小程序产物直接压缩。
 
-## 新增 API 封装
+## 新增平台接口
 
-大多数带 `success` / `fail` 回调的 API 可以直接使用 `promisify`：
+本库没有 API 名单，平台新增接口**不需要改动代码**，直接在业务侧调用：
 
 ```js
-// src/<apiName>/index.js
-import { uni } from "../platform";
-import { promisify } from "../utils";
-
-/**
- * 一句话描述 API 的作用
- *
- * 文档 https://uniapp.dcloud.net.cn/api/...
- */
-export const <apiName> = promisify(uni.<apiName>);
+await api.whateverNewApi({ ... });
 ```
 
-完成后请同时：
+只有两种情况需要动 `src/api.js`：
 
-1. 在 `src/index.js` 按字母序添加 `export * from "./<apiName>";`。
-2. 如 API 在微信原生端不存在，在 `src/platform.js` 的 `WX_HINTS` 中补充可行的替代建议。
-3. 为新逻辑或兼容分支添加 `node:test` 测试；测试不应依赖真实小程序运行环境，应通过 `setPlatform()` 注入 mock 平台。
-4. 查阅官方文档，确认参数、回调值、端与基础库限制没有被封装改变。
-5. 在 `README.md` 的「支持的 API」中按分类补上 API 名称，并同步更新导出口径（当前 167 条）；在 `CHANGELOG.md` 的「未发布」中记录变更。
+1. 新接口同步返回或返回实例，但名字不符合 `*Sync` / `*Manager` / `create*` 约定 —— 追加到 `NON_PROMISE_APIS`，否则会被包成永不 settle 的 Promise。
+2. 新接口名字像实例方法、实际有 `success` / `fail`（如已有的 `createPushMessage`）—— 追加到 `PROMISE_APIS`。
+
+这两份例外表是刻意保留的最小维护面，不要把任何一份扩写成完整 API 名单。
+
+### 接口形态判定
+
+`src/api.js` 的 `isNonPromiseApi()` 按平台命名约定判定，命中即不做 Promise 化：
+
+| 形态                                 | 处理                              | 原因                   |
+| ------------------------------------ | --------------------------------- | ---------------------- |
+| `*Sync`、`*Manager`、`create*`       | 拒绝代理，抛 `NonPromiseApiError` | 同步返回或返回实例     |
+| `on*` / `off*`、`$*`（uni 事件总线） | 拒绝代理                          | 事件订阅不是一次性完成 |
+| 其余（含 `success` / `fail` 选项）   | 包装成 Promise                    | 回调式 API 的标准形态  |
+
+新增或调整判定规则时，必须同时补 `test/api.test.js` 用例：测试在 `globalThis` 上挂 `uni` / `wx` 桩对象并配合 `setPlatform("wx")`，不依赖真实小程序环境。
 
 ### task API
 
-`request`、`uploadFile` 和 `downloadFile` 返回的 task 带有 `abort`、进度和响应头监听方法。新增同类 API 时，不能只使用 `promisify`；请参考 `src/request/index.js`：
-
-- 保留调用方的 `success` 和 `fail` 回调；
-- 用 `noop` 为 `complete` 提供默认值；
-- 调用 `mountTaskMethodToPromise(task, promise)`，将 task 方法挂到返回的 Promise 上。
+task 方法由 `mountTaskMethodToPromise` 在 `api.js` 内统一挂载：平台返回什么就挂什么，新增 task 类接口同样无需登记。修改该函数时请覆盖「无 task」场景，确保普通接口的 Promise 不会多出 `abort`。
 
 ### 平台兼容
 
-API 模块必须从 `src/platform.js` 导入 `uni` 代理，不能直接读取全局 `uni` 或 `wx`。代理会在调用时解析平台，优先自动使用 `uni`，再使用 `wx`；使用者也可通过 `setPlatform()` 注入自定义平台。
+`src/api.js` 通过 `src/platform.js` 的 `uni` 惰性代理取函数，不直接读取全局 `wx` / `uni`。代理在调用时解析平台，优先 `uni`，其次 `wx`；使用者也可通过 `setPlatform("uni" / "wx")` 显式指定。
 
-同步 API、事件订阅 API 或没有回调选项的 API，不应机械地套用 `promisify`。请先根据官方签名选择保持同步、单独封装或不导出的策略。
+若某接口在微信端没有对应实现，在 `src/platform.js` 的 `WX_HINTS` 中补充替代建议，该文案会被 `UnsupportedApiError` 带出。新增接口改动后，请在 `CHANGELOG.md` 的「未发布」中记录。
 
 ## 测试与代码风格
 
 - 使用 ESM JavaScript，保持既有 2 空格缩进和双引号风格。
 - 新测试放在 `test/`，使用 `node:assert/strict` 和 `node:test`；测试文件由 `pnpm test`（`node --test`）自动发现。
-- 修改平台状态或全局 `uni` / `wx` 时，务必在测试结束后调用 `resetPlatform()` 并恢复全局状态，避免污染后续测试。
+- 修改平台状态或全局 `uni` / `wx` 时，务必在测试结束后调用 `setPlatform("auto")` 并恢复全局状态，避免污染后续测试。
 - 仅在必要时添加注释；保留已有的兼容性说明和 Biome 忽略注释，除非同时消除其根因。
 
 ## 提交 Pull Request

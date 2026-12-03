@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resetPlatform, setPlatform } from "../src/platform.js";
+import { setPlatform } from "../src/platform.js";
 import WxRequest from "../src/WxRequest/index.js";
 
 test("request merges defaults and runs request/response interceptors", async () => {
@@ -85,21 +85,29 @@ test("upload parses JSON response data and uses uploadFile", async () => {
 
 test("default adapter follows the currently selected platform", async () => {
   let received;
-  setPlatform({
-    api: {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, "wx");
+  Object.defineProperty(globalThis, "wx", {
+    configurable: true,
+    value: {
       request(options) {
         received = options;
         options.success({ data: "ok" });
       },
     },
-    name: "wx",
+    writable: true,
   });
+  setPlatform("wx");
 
   try {
     const result = await new WxRequest({ isLoading: false }).get("/native");
     assert.equal(received.url, "/native");
     assert.equal(result.data, "ok");
   } finally {
-    resetPlatform();
+    setPlatform("auto");
+    if (descriptor) {
+      Object.defineProperty(globalThis, "wx", descriptor);
+    } else {
+      globalThis.wx = undefined;
+    }
   }
 });

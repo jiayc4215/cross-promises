@@ -1,10 +1,10 @@
 # cross-promises
 
-面向 uni-app 和微信小程序的 Promise API 封装。API 在调用时惰性解析运行平台：无需在业务代码中导入或传递全局 `uni` / `wx` 对象；业务 API 本身仍需从 `cross-promises` 导入。
+面向 uni-app 和微信小程序的 Promise API 代理。
+
+核心设计：**包里没有 API 清单**。`api` 是一个惰性代理，属性在调用时才去当前平台对象（`wx` / `uni`）上取函数。因此平台新增、废弃或改名接口，都不需要升级本库。
 
 ## 安装
-
-发布到 npm 后，可使用任一包管理器安装：
 
 ```sh
 npm install cross-promises
@@ -23,156 +23,152 @@ pnpm build
 ## 快速开始
 
 ```js
-import { getSystemInfo, request, showToast } from "cross-promises";
+import { api } from "cross-promises";
 
-const systemInfo = await getSystemInfo();
+const systemInfo = await api.getSystemInfo();
 console.log(systemInfo.platform);
 
-const result = await request({
+const result = await api.request({
   url: "https://example.com/api/items",
   method: "GET",
 });
 
-await showToast({ title: `已加载 ${result.data.length} 项` });
+await api.showToast({ title: `已加载 ${result.data.length} 项` });
 ```
 
-封装保留原平台 API 的参数形状。普通回调式 API 返回 Promise：原 `success` 回调的结果会作为 Promise 的 fulfilled 值，原 `fail` 回调会使 Promise rejected；传入的 `success` / `fail` 回调仍会执行。
+调用形状与原平台 API 一致：`success` 的结果就是 Promise 的 fulfilled 值，`fail` 会让 Promise rejected。你传入的 `success` / `fail` 回调仍会执行，顺序是先回调、后 settle。
 
-`request`、`uploadFile` 和 `downloadFile` 会在 Promise 上保留底层 task 提供的 `abort`、进度及响应头监听方法（具体方法取决于运行平台）。
+微信今天新增的 `wx.futureFeature`，在支持它的基础库上直接 `await api.futureFeature({...})` 即可，**不需要等本库发版**。
 
-## 平台选择与 platform.js
+## api 代理
 
-`src/platform.js` 是整套封装的运行基础：各 API 模块里的 `uni.xxx` 都是一个惰性代理，平台在**调用时**才解析，因此同一份封装可以跑在 uni-app、微信原生小程序和自定义平台对象上。
+### 惰性解析平台
 
-`platform.js` 的全部导出：
+`api` 在调用时才解析当前平台（`uni` 优先，其次 `wx`），模块加载不读取任何全局对象。因此平台对象晚于本包注入（分包、按需加载、测试桩）也能工作。
 
-| 导出                         | 作用                                                     |
-| ---------------------------- | -------------------------------------------------------- |
-| `uni`                        | 全局惰性代理，API 模块内部使用，也可在业务代码里直接调用 |
-| `getPlatform()`              | 返回当前平台描述 `{ name, api, aliases, hints }`         |
-| `setPlatform(input)`         | 设置平台；传入 `auto` 时返回 `null`，其余返回平台描述    |
-| `resetPlatform()`            | 丢弃显式配置，恢复 `uni` → `wx` 自动检测                 |
-| `withPlatform(input, cb)`    | 只在同步回调执行期间临时切换平台                         |
-| `createPlatformProxy(input)` | 创建绑定指定平台的独立代理，用于多实例或测试             |
-| `hasPlatformApi(name)`       | 当前平台对象上是否存在该 API                             |
-| `canUsePlatformApi(name)`    | 在存在的前提下再询问平台 `canIUse()`                     |
-| `UnsupportedApiError`        | 调用缺失 API 时抛出的错误类型                            |
-| `WX_HINTS`                   | 微信原生缺失 API 的替代建议表                            |
-| `WX_ALIASES`                 | 微信平台的方法名映射表，当前为空                         |
+### 请求类 task
 
-### 自动检测
-
-未显式设置平台时，`getPlatform()` 在每次调用时读取全局对象：优先 `uni`，其次 `wx`。uni-app 编译到微信小程序时两者同时存在，默认走 uni-app 跨端层；需要绕过 uni 直接调原生 wx 时显式 `setPlatform("wx")`。两者都不存在时抛出错误，提示先调用 `setPlatform()`。
+`request`、`uploadFile`、`downloadFile` 等返回 task 的接口，task 上的能力会自动挂到 Promise 上，不依赖 task 名单：
 
 ```js
-import { getPlatform, hasPlatformApi, canUsePlatformApi } from "cross-promises";
+const promise = api.request({ url: "/items" });
 
-console.log(getPlatform().name); // "uni" 或 "wx"
-console.log(hasPlatformApi("chooseMedia")); // 平台对象上是否有该方法
-console.log(canUsePlatformApi("chooseMedia")); // 有则再问平台 canIUse()
+promise.onProgressUpdate(({ progress }) => console.log(progress));
+promise.onHeadersReceived(({ header }) => console.log(header));
+
+const res = await promise;
+
+promise.abort(); // 需要取消时
 ```
 
-### setPlatform
+只有平台 task 真实提供的方法才会被挂载；普通接口返回的 Promise 不会多出 `abort`。
 
-`setPlatform(input)` 支持五种入参：
+### 双参形状
 
-| 入参                                     | 说明                                                                      |
-| ---------------------------------------- | ------------------------------------------------------------------------- |
-| `"uni"` / `"wx"`                         | 使用全局 `uni` / `wx`；对应全局对象不存在时抛错                           |
-| `"auto"` / `null` / `undefined`          | 恢复自动检测，返回 `null`                                                 |
-| 平台对象                                 | 直接作为 `api`，平台名记为 `custom`                                       |
-| 配置对象 `{ name, api, aliases, hints }` | `api` 也可写作 `platform`，`name` 默认 `custom`，`aliases`/`hints` 默认空 |
-| 工厂函数 `() => 平台对象或名称`          | 惰性工厂，每次解析时求值，适合平台对象晚于模块加载才注入的场景            |
+兼容 `request(url, options)` 写法：
 
 ```js
-import { setPlatform, resetPlatform } from "cross-promises";
-
-setPlatform("wx"); // 显式使用原生微信 API
-setPlatform("auto"); // 等价于 resetPlatform()
-
-setPlatform({
-  name: "alipay",
-  api: myAlipayApi,
-  aliases: { chooseFile: "chooseFileInAlipay" }, // uni 名 → 平台方法名
-  hints: { chooseFile: "支付宝请使用 chooseFileInAlipay" },
-});
-
-setPlatform(() => getMyPlatformApi()); // 平台对象运行时才可取到
+await api.request("/items", { method: "POST", data: {} });
 ```
 
-### 平台描述对象
+### 平台缺失该接口
 
-`getPlatform()` 与 `setPlatform()` 的返回值：
-
-```js
-{
-  name: "wx",                                    // 平台名，用于错误信息
-  api: globalThis.wx,                            // 真正的平台对象
-  aliases: { chooseFile: "chooseFileInAlipay" },  // 方法名映射，默认空
-  hints: { chooseFile: "替换建议" },              // 缺失 API 的提示，默认空
-}
-```
-
-### resetPlatform
+不会伪造实现。平台对象上取不到函数时，Promise 以 `UnsupportedApiError` rejected，错误带 `api`、`platform`、`hint`：
 
 ```js
-import { resetPlatform } from "cross-promises";
-
-resetPlatform(); // 回到 uni → wx 自动检测
-```
-
-### withPlatform
-
-`withPlatform(input, callback)` 只在**同步**回调执行期间临时切换平台，回调返回或抛错后恢复原配置。它不能包住跨 `await` 的异步流程。
-
-```js
-import { createSelectorQuery, withPlatform } from "cross-promises";
-
-const query = withPlatform("wx", () => createSelectorQuery());
-```
-
-异步或多实例场景请改用 `createPlatformProxy()`。
-
-### createPlatformProxy
-
-`createPlatformProxy(input)` 返回一个绑定指定平台的独立代理，入参范围与 `setPlatform()` 一致（`"uni"` / `"wx"` / 平台对象 / 配置对象 / 工厂函数 / `"auto"`）。代理按属性名缓存函数、调用时以平台对象作为 `this`，缺失方法时抛 `UnsupportedApiError`；访问 `then`、`toJSON` 等非字符串属性返回 `undefined`，避免被误当作 thenable。
-
-```js
-import { createPlatformProxy, promisify } from "cross-promises";
-
-const wxApi = createPlatformProxy("wx");
-const login = promisify(wxApi.login);
-
-const myApi = createPlatformProxy(() => getMyPlatformApi());
-```
-
-### 可用性检测
-
-- `hasPlatformApi(name)`：当前平台对象上是否有该函数。`getApp` 属于框架级全局函数，会额外检查全局 `getApp`。
-- `canUsePlatformApi(name)`：在 `hasPlatformApi` 为真的前提下，若平台对象提供 `canIUse()` 则继续询问，返回布尔值。
-
-两者只回答「接口是否存在 / 版本是否支持」，不替代授权状态、业务条件和运行时错误处理。
-
-### 缺失 API 与 WX_HINTS
-
-微信原生没有的 uni API 不会被伪造。调用时抛出 `UnsupportedApiError`，错误对象带有 `api`、`platform`、`hint` 字段；`hint` 取自当前平台的 `hints`（内置微信平台为 `WX_HINTS`）。
-
-```js
-import { chooseFile, setPlatform, UnsupportedApiError } from "cross-promises";
+import { api, setPlatform, UnsupportedApiError } from "cross-promises";
 
 setPlatform("wx");
 try {
-  await chooseFile({});
+  await api.chooseFile({});
 } catch (error) {
   if (error instanceof UnsupportedApiError) {
     console.log(error.api); // "chooseFile"
-    console.log(error.platform); // "wx"
     console.log(error.hint); // 微信请用 wx.chooseMessageFile……
   }
 }
 ```
 
-`WX_ALIASES` 是微信平台的方法名映射表，当前为空（uni 与 wx 基本同名）；自定义平台按需通过 `aliases` 传入映射。
+### 非回调式接口不代理
+
+同步返回、返回实例、事件订阅这三类接口无法 Promise 化（包装后 Promise 永远不会 settle）。`api` 遇到它们会在调用时抛 `NonPromiseApiError`，请直接使用全局 `wx` / `uni`：
+
+```js
+import { api } from "cross-promises";
+
+api.createCanvasContext(); // 抛 NonPromiseApiError
+api.getStorageSync("key"); // 抛 NonPromiseApiError
+api.onNetworkStatusChange(cb); // 抛 NonPromiseApiError（事件订阅）
+```
+
+判定规则按平台 API 的命名约定：`*Sync`、`*Manager`、`create*`、`on*` / `off*`、`$*`（uni 事件总线）以及一小份例外表（`getWindowInfo`、`canIUse`、`getMenuButtonBoundingClientRect` 等）。例外表只会在平台新增「同步但名字看不出」的接口时追加一行。
+
+### 能力检测
+
+不确定某个接口在当前基础库是否可用时：
+
+```js
+import { api, canUsePlatformApi, hasPlatformApi } from "cross-promises";
+
+if (canUsePlatformApi("chooseMedia")) {
+  await api.chooseMedia({ count: 1 });
+}
+```
+
+两者只回答「是否存在 / 版本是否支持」，不替代授权状态和运行时错误处理。
+
+## createApi
+
+`createApi(name)` 创建绑定指定平台的独立代理，用于测试或多实例：入参为 `"uni"` / `"wx"` / `"auto"` / `null`，不传时跟随 `setPlatform()`。
+
+```js
+import { api, createApi } from "cross-promises";
+
+const wxApi = createApi("wx");
+await wxApi.login(); // 固定走 wx，不受 setPlatform 影响
+```
+
+## 平台选择与 platform.js
+
+平台优先级：显式 `setPlatform("uni" / "wx")` > 自动检测（`uni` > `wx`）> 抛错。uni-app 编译到微信时 `uni` 与 `wx` 同时存在，默认选 `uni`（跨端层）；需要绕过 uni 直接调 `wx` 时显式 `setPlatform("wx")`。
+
+| 导出                        | 作用                                                |
+| --------------------------- | --------------------------------------------------- |
+| `getPlatform()`             | 返回当前平台描述 `{ name, api, hints }`             |
+| `setPlatform(name)`         | 设置平台；传 `auto` 恢复自动检测并返回 `null`       |
+| `createPlatformProxy(name)` | 创建绑定指定平台的惰性代理（回调式，不 Promise 化） |
+| `hasPlatformApi(name)`      | 当前平台对象上是否存在该 API                        |
+| `canUsePlatformApi(name)`   | 存在则再询问平台 `canIUse()`                        |
+| `UnsupportedApiError`       | 调用缺失 API 时的 Promise rejection 类型            |
+| `WX_HINTS`                  | 微信原生缺失 API 的替代建议表                       |
+
+```js
+import { setPlatform } from "cross-promises";
+
+setPlatform("wx"); // 显式使用原生微信 API
+setPlatform("uni"); // 显式使用 uni-app 跨端层
+setPlatform("auto"); // 恢复 uni → wx 自动检测
+```
+
+`setPlatform` / `createApi` 只接受 `"uni"` / `"wx"` / `"auto"` / `null`，其余入参抛 `TypeError`；对应全局对象不存在时抛错。
+
+## 从 0.0.x 升级
+
+0.0.x 把每个 API 都做成了具名导出（`import { getSystemInfo } from "cross-promises"`），需要持续追平台变更。0.1.0 起只保留 `api` 代理：
+
+```js
+// 0.0.x
+import { getSystemInfo, request, showToast } from "cross-promises";
+const info = await getSystemInfo();
+
+// 0.1.0
+import { api } from "cross-promises";
+const info = await api.getSystemInfo();
+```
+
+同步 / 实例类接口在 0.0.x 曾直接返回平台对象（如 `createCanvasContext`），现在请直接调用全局 `wx.createCanvasContext()` / `uni.createCanvasContext()`。
+
+导出面：`api`、`createApi`、`NonPromiseApiError`、`WxRequest`，以及 `platform.js` 的 7 个平台工具。
 
 ## WxRequest
 
@@ -203,95 +199,12 @@ await http.post("/items", { name: "example" }, { isLoading: false });
 
 客户端提供 `get`、`post`、`put`、`delete`、`upload`、`request` 和 `all` 方法。普通请求默认启用并发队列 loading；单次请求可设 `isLoading: false` 关闭。`upload` 使用 `uploadFile`，成功响应的 JSON 字符串会尝试解析，非 JSON 内容保持原样。
 
-## 支持的 API
-
-入口共 167 条导出：152 个 API 封装、`platform.js` 的 11 个平台工具、`utils.js` 的 3 个工具（`promisify`、`noop`、`mountTaskMethodToPromise`）和 `WxRequest`。
-
-除下列特例外，所有 API 都是 `promisify` 封装：参数形状与原 API 一致，`success` 的结果作为 Promise 的 fulfilled 值，`fail` 使 Promise rejected，调用方传入的 `success` / `fail` 回调仍会执行。
-
-- `request`、`uploadFile`、`downloadFile`：除支持 `(options)` 外还接受 `(url, options)`；Promise 上挂载 `abort` 以及平台 task 提供的 `onProgressUpdate` / `offProgressUpdate`、`onHeadersReceived` / `offHeadersReceived`、`onChunkReceived` / `offChunkReceived`。
-- `getApp`：同步 API，包装为 Promise；拿不到 App 实例时 reject。传 `{ allowDefault: true }` 可在 `App` 尚未定义时返回默认实例（独立分包场景）。
-- 上下文获取类：`createCameraContext`、`createCanvasContext`、`createInnerAudioContext`、`createLivePlayerContext`、`createLivePusherContext`、`createMapContext`、`createMediaContainer`、`createSelectorQuery`、`createVideoContext`、`getBackgroundAudioManager`、`getRecordManager` 直接返回平台对象，不做 Promise 化。
-
-### 请求与网络
-
-`request`、`uploadFile`、`downloadFile`、`configMTLS`、`connectSocket`、`closeSocket`、`sendSocketMessage`
-
-### 数据缓存
-
-`getStorage`、`setStorage`、`removeStorage`、`clearStorage`、`getStorageInfo`
-
-### 登录、授权与开放能力
-
-`login`、`checkSession`、`preLogin`、`getCheckBoxState`、`getUserInfo`、`getUserProfile`、`authorize`、`getSetting`、`openSetting`、`getProvider`、`getExtConfig`、`requestSubscribeMessage`、`createPushMessage`、`getPushClientId`
-
-### 支付与分享
-
-`requestPayment`、`requestVirtualPayment`、`requestMerchantTransfer`、`share`、`shareWithSystem`、`showShareMenu`、`hideShareMenu`
-
-### 路由与页面
-
-`navigateTo`、`navigateBack`、`redirectTo`、`switchTab`、`reLaunch`、`navigateToMiniProgram`、`navigateBackMiniProgram`
-
-### 界面交互
-
-`showToast`、`showModal`、`showLoading`、`showActionSheet`、`pageScrollTo`、`startPullDownRefresh`、`loadFontFace`、`setBackgroundColor`、`setBackgroundTextStyle`
-
-### 导航栏与 TabBar
-
-`setNavigationBarTitle`、`setNavigationBarColor`、`showNavigationBarLoading`、`hideNavigationBarLoading`、`hideHomeButton`、`setTabBarBadge`、`removeTabBarBadge`、`setTabBarItem`、`setTabBarStyle`、`showTabBarRedDot`、`hideTabBarRedDot`、`showTabBar`、`hideTabBar`
-
-### 媒体
-
-`chooseImage`、`chooseMedia`、`chooseVideo`、`chooseFile`、`chooseMessageFile`、`getImageInfo`、`previewImage`、`closePreviewImage`、`compressImage`、`compressVideo`、`getVideoInfo`、`saveImageToPhotosAlbum`、`saveVideoToPhotosAlbum`、`openVideoEditor`、`createInnerAudioContext`、`getBackgroundAudioManager`、`getRecordManager`、`createCameraContext`、`createVideoContext`、`createLivePlayerContext`、`createLivePusherContext`、`createMediaContainer`
-
-### Canvas
-
-`createCanvasContext`、`canvasToTempFilePath`、`canvasGetImageData`、`canvasPutImageData`
-
-### 地理位置
-
-`getLocation`、`chooseLocation`、`openLocation`、`startLocationUpdate`、`startLocationUpdateBackground`、`stopLocationUpdate`、`createMapContext`
-
-### 设备与系统
-
-`getSystemInfo`、`getNetworkType`、`getBatteryInfo`、`openAppAuthorizeSetting`、`getScreenBrightness`、`setScreenBrightness`、`setKeepScreenOn`、`vibrate`、`vibrateShort`、`vibrateLong`、`setClipboardData`、`getClipboardData`、`addPhoneContact`、`makePhoneCall`、`scanCode`、`setEnableDebug`、`getSelectedTextRange`、`startAccelerometer`、`stopAccelerometer`、`startCompass`、`stopCompass`、`startGyroscope`、`stopGyroscope`
-
-### 蓝牙（BLE）
-
-`openBluetoothAdapter`、`closeBluetoothAdapter`、`getBluetoothAdapterState`、`startBluetoothDevicesDiscovery`、`stopBluetoothDevicesDiscovery`、`getBluetoothDevices`、`getConnectedBluetoothDevices`、`createBLEConnection`、`closeBLEConnection`、`getBLEDeviceServices`、`getBLEDeviceCharacteristics`、`getBLEDeviceRSSI`、`notifyBLECharacteristicValueChange`、`readBLECharacteristicValue`、`writeBLECharacteristicValue`、`setBLEMTU`
-
-### iBeacon
-
-`startBeaconDiscovery`、`stopBeaconDiscovery`、`getBeacons`
-
-### 文件
-
-`openDocument`、`getFileInfo`、`saveFile`、`getSavedFileInfo`、`getSavedFileList`、`removeSavedFile`
-
-### 生物认证
-
-`checkIsSupportSoterAuthentication`、`checkIsSoterEnrolledInDevice`、`startSoterAuthentication`、`startFacialRecognitionVerify`
-
-### 其它开放能力
-
-`chooseAddress`、`chooseInvoice`、`chooseInvoiceTitle`
-
-### 框架与查询
-
-`getApp`、`createSelectorQuery`
-
-### 工具函数
-
-`promisify`（回调式 API → Promise）、`noop`（回调占位）、`mountTaskMethodToPromise`（把 task 方法挂到 Promise 上）。
-
 ## 平台兼容说明
 
-- 本包封装的是 uni-app API 形状；两端同名 API 会委托给当前选中的平台对象。
-- 微信原生不存在或语义不同的 API 不会被伪造。调用缺失方法时会抛出 `UnsupportedApiError`，错误包含 API 名称、平台名及可行的替代建议（如有）。
-- 部分 API 仅适用于特定端、基础库版本、插件或用户授权。`hasPlatformApi` 检查方法是否存在；`canUsePlatformApi` 在平台提供 `canIUse` 时还会执行版本能力检测，但不能代替权限、业务条件或运行时错误处理。
-- 例如 `chooseFile` 在微信原生可改用 `chooseMessageFile`；部分保存文件 API、App 专属 API 在微信端没有直接对应实现。请根据目标 API 文档核对基础库和端限制。
-- 平台自动检测依赖运行环境提供全局 `uni` 或 `wx`。在 Node.js 等非小程序环境中测试时，请调用 `setPlatform(mockApi)` 注入 mock。
+- 微信原生不存在或语义不同的 API 不会被伪造，调用时以 `UnsupportedApiError` rejected，错误包含 API 名称、平台名及替代建议（如有）。
+- 部分 API 仅适用于特定端、基础库版本、插件或用户授权；`hasPlatformApi` / `canUsePlatformApi` 只做存在性与版本检测。
+- 平台自动检测依赖全局 `uni` 或 `wx`。在 Node.js 等环境测试时，请在 `globalThis` 上挂 `uni` / `wx` 桩对象并 `setPlatform`，或给 `WxRequest` 传入 `adapter`。
+- 微信「构建 npm」使用 `dist/miniprogram/index.js`（`package.json` 的 `miniprogram` 字段指向目录），该产物已压缩。
 
 ## 开发
 
@@ -301,4 +214,4 @@ pnpm check
 pnpm build
 ```
 
-当前入口共有 167 条导出声明，包含 Promise API、平台检测工具、工具函数和 `WxRequest`；这不是某一平台 API 数量或两端完全兼容数量的统计。API 是否可用取决于运行平台及其版本。
+新增平台接口不需要改本库。只有在平台出现「同步返回但名字不带 `Sync` / `Manager`」的新接口时，往 `src/api.js` 的 `NON_PROMISE_APIS` 补一行即可。

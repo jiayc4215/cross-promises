@@ -3,12 +3,12 @@ import { afterEach, test } from "node:test";
 import {
   canUsePlatformApi,
   createPlatformProxy,
+  getPlatform,
   hasPlatformApi,
   uni as platformProxy,
-  resetPlatform,
   setPlatform,
   UnsupportedApiError,
-  withPlatform,
+  WX_HINTS,
 } from "../src/platform.js";
 
 const savedGlobals = new Map(
@@ -17,6 +17,9 @@ const savedGlobals = new Map(
     Object.getOwnPropertyDescriptor(globalThis, name),
   ])
 );
+
+const NO_PLATFORM_PATTERN = /未检测到全局 uni \/ wx/u;
+const NO_UNI_PATTERN = /未检测到全局 uni/u;
 
 function setGlobal(name, value) {
   Object.defineProperty(globalThis, name, {
@@ -27,7 +30,7 @@ function setGlobal(name, value) {
 }
 
 afterEach(() => {
-  resetPlatform();
+  setPlatform("auto");
   for (const [name, descriptor] of savedGlobals) {
     if (descriptor) {
       Object.defineProperty(globalThis, name, descriptor);
@@ -38,51 +41,74 @@ afterEach(() => {
 });
 
 test("auto detection prefers uni, then falls back to wx", () => {
-  const uni = { getValue: () => "uni" };
-  const wx = { getValue: () => "wx" };
-  setGlobal("uni", uni);
-  setGlobal("wx", wx);
+  setGlobal("uni", { getValue: () => "uni" });
+  setGlobal("wx", { getValue: () => "wx" });
 
   const proxy = createPlatformProxy("auto");
   assert.equal(proxy.getValue(), "uni");
 
-  globalThis.uni = undefined;
+  setGlobal("uni", undefined);
   assert.equal(proxy.getValue(), "wx");
 });
 
-test("platform methods preserve their receiver and aliases", () => {
-  const api = {
-    actualName() {
+test("auto detection throws when neither uni nor wx exists", () => {
+  setGlobal("uni", undefined);
+  setGlobal("wx", undefined);
+
+  assert.throws(() => getPlatform(), NO_PLATFORM_PATTERN);
+});
+
+test("setPlatform only accepts uni and wx", () => {
+  setGlobal("wx", {});
+  setPlatform("wx");
+
+  assert.throws(() => setPlatform("alipay"), TypeError);
+  assert.throws(() => setPlatform({ api: {} }), TypeError);
+  assert.equal(getPlatform().name, "wx");
+});
+
+test("setPlatform throws when the global object is missing", () => {
+  setGlobal("uni", undefined);
+
+  assert.throws(() => setPlatform("uni"), NO_UNI_PATTERN);
+});
+
+test("platform methods keep the platform object as this", () => {
+  setGlobal("wx", {
+    getValue() {
       return this.value;
     },
     value: 42,
-  };
-  const proxy = createPlatformProxy({
-    aliases: { publicName: "actualName" },
-    api,
-    name: "custom",
   });
+  setPlatform("wx");
 
-  assert.equal(proxy.publicName(), 42);
+  assert.equal(platformProxy.getValue(), 42);
 });
 
-test("custom platforms do not fall through to the host getApp", () => {
-  setGlobal("getApp", () => ({ host: true }));
-  setPlatform({ api: {}, name: "custom" });
+test("missing APIs throw UnsupportedApiError with the wx hint", () => {
+  setGlobal("wx", {});
+  setPlatform("wx");
 
-  assert.throws(() => platformProxy.getApp(), UnsupportedApiError);
+  assert.throws(
+    () => platformProxy.chooseFile({}),
+    (error) => {
+      assert.ok(error instanceof UnsupportedApiError);
+      assert.equal(error.api, "chooseFile");
+      assert.equal(error.platform, "wx");
+      assert.equal(error.hint, WX_HINTS.chooseFile);
+      return true;
+    }
+  );
 });
 
 test("hasPlatformApi recognizes platform methods and supported global getApp", () => {
   setGlobal("getApp", () => ({}));
-  setPlatform({
-    api: {
-      login() {
-        return true;
-      },
+  setGlobal("wx", {
+    login() {
+      return true;
     },
-    name: "wx",
   });
+  setPlatform("wx");
 
   assert.equal(hasPlatformApi("login"), true);
   assert.equal(hasPlatformApi("getApp"), true);
@@ -91,53 +117,31 @@ test("hasPlatformApi recognizes platform methods and supported global getApp", (
 });
 
 test("canUsePlatformApi consults canIUse when available", () => {
-  setPlatform({
-    api: {
-      available() {
-        return true;
-      },
-      canIUse(name) {
-        return name === "available";
-      },
-      unavailable() {
-        return true;
-      },
+  setGlobal("wx", {
+    available() {
+      return true;
     },
-    name: "wx",
+    canIUse(name) {
+      return name === "available";
+    },
+    unavailable() {
+      return true;
+    },
   });
+  setPlatform("wx");
 
   assert.equal(canUsePlatformApi("available"), true);
   assert.equal(canUsePlatformApi("unavailable"), false);
   assert.equal(canUsePlatformApi("missing"), false);
 });
 
-test("withPlatform restores the previous platform after return and throw", () => {
-  const outer = { api: { name: () => "outer" }, name: "outer" };
-  const inner = { api: { name: () => "inner" }, name: "inner" };
-  setPlatform(outer);
-  const proxy = platformProxy;
-
-  assert.equal(
-    withPlatform(inner, () => proxy.name()),
-    "inner"
-  );
-  assert.equal(proxy.name(), "outer");
-
-  assert.throws(
-    () =>
-      withPlatform(inner, () => {
-        throw new Error("expected");
-      }),
-    { message: "expected" }
-  );
-  assert.equal(proxy.name(), "outer");
-});
-
-test("resetPlatform returns to automatic detection", () => {
+test('setPlatform("auto") returns to automatic detection', () => {
   setGlobal("uni", { login: () => "auto" });
-  setPlatform({ api: { login: () => "explicit" }, name: "custom" });
+  setGlobal("wx", { login: () => "explicit" });
+  setPlatform("wx");
 
   assert.equal(createPlatformProxy("auto").login(), "auto");
-  resetPlatform();
-  assert.equal(createPlatformProxy(() => null).login(), "auto");
+  setPlatform("auto");
+  assert.equal(getPlatform().name, "uni");
+  assert.equal(platformProxy.login(), "auto");
 });

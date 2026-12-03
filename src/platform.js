@@ -3,20 +3,17 @@
  *
  * 核心思路：`src` 下各 API 模块写的都是 `uni.xxx`，但这里的 `uni` 不是全局对象，
  * 而是一个惰性代理 —— 它在**调用时**才解析当前平台，而不是在模块加载时把某个
- * 平台的函数引用固定下来。因此同一份封装可以同时跑在 uni-app、微信原生小程序，
- * 以及用户自己传入的平台对象上。
+ * 平台的函数引用固定下来。因此同一份封装可以同时跑在 uni-app 与微信原生小程序上。
  *
- * 平台优先级：显式 setPlatform() > 自动检测（uni > wx）> 抛错提示传入平台。
+ * 当前只支持 uni 与 wx 两种平台。
+ * 平台优先级：显式 setPlatform("uni" / "wx") > 自动检测（uni > wx）> 抛错。
  * 注意 uni-app 编译到微信小程序时 uni 与 wx 同时存在，默认选 uni（跨端层）；
  * 需要绕过 uni 直接调 wx 时显式 setPlatform("wx")。
  *
  * 用法：
  *   setPlatform("wx");                          // 强制使用微信原生 wx
- *   setPlatform(myApiObject);                   // 自定义平台对象
- *   setPlatform(() => getMyApi());               // 惰性工厂（对象晚于模块加载才存在时）
- *   setPlatform({ name: "alipay", api: my, aliases: { chooseFile: "chooseFileInAli" } });
- *   resetPlatform();                            // 回到自动检测
- *   withPlatform(custom, () => doSomething());  // 同步作用域内临时切换
+ *   setPlatform("uni");                         // 强制使用 uni-app 跨端层
+ *   setPlatform("auto");                        // 回到自动检测
  */
 
 // 原生全局对象在「调用时」读取，兼容平台对象晚于本模块加载才注入的场景。
@@ -67,12 +64,6 @@ export const WX_HINTS = {
   vibrate: "微信请用 vibrateShort / vibrateLong",
 };
 
-/**
- * uni 名 → 平台方法名的别名表。uni 与 wx 的 API 基本同名，这里留空；
- * 自定义平台若方法名不同，通过 setPlatform({ aliases }) 传入。
- */
-export const WX_ALIASES = {};
-
 /** 当前平台不提供某个 API 时抛出的错误，带上平台名与替代建议 */
 export class UnsupportedApiError extends Error {
   constructor(api, platform, hint) {
@@ -87,48 +78,24 @@ export class UnsupportedApiError extends Error {
   }
 }
 
-function isDescriptor(input) {
-  return (
-    input !== null &&
-    typeof input === "object" &&
-    ("api" in input ||
-      "platform" in input ||
-      "aliases" in input ||
-      "hints" in input)
-  );
+function isAuto(input) {
+  return input === null || input === undefined || input === "auto";
 }
 
-function normalize(input) {
-  if (input === "uni") {
-    if (!GLOBAL.uni) {
-      throw new Error('[promise] 未检测到全局 uni，无法 setPlatform("uni")');
-    }
-    return { aliases: {}, api: GLOBAL.uni, hints: {}, name: "uni" };
+/** 只接受 "uni" / "wx"，并确认对应全局对象已经存在 */
+function normalize(name) {
+  if (name !== "uni" && name !== "wx") {
+    throw new TypeError(
+      `[promise] 当前只支持 "uni" / "wx" 平台，收到：${String(name)}`
+    );
   }
-  if (input === "wx") {
-    if (!GLOBAL.wx) {
-      throw new Error('[promise] 未检测到全局 wx，无法 setPlatform("wx")');
-    }
-    return { aliases: WX_ALIASES, api: GLOBAL.wx, hints: WX_HINTS, name: "wx" };
+  const api = GLOBAL[name];
+  if (!api) {
+    throw new Error(
+      `[promise] 未检测到全局 ${name}，无法 setPlatform("${name}")`
+    );
   }
-  if (isDescriptor(input)) {
-    const api = input.api ?? input.platform;
-    if (!api || typeof api !== "object") {
-      throw new TypeError("[promise] 配置对象的 api / platform 必须是平台对象");
-    }
-    return {
-      aliases: input.aliases ?? {},
-      api,
-      hints: input.hints ?? {},
-      name: input.name ?? "custom",
-    };
-  }
-  if (input !== null && typeof input === "object") {
-    return { aliases: {}, api: input, hints: {}, name: "custom" };
-  }
-  throw new TypeError(
-    "[promise] setPlatform 只接受 'uni' / 'wx' / 'auto' / 平台对象 / 配置对象 / 惰性工厂"
-  );
+  return { api, hints: name === "wx" ? WX_HINTS : {}, name };
 }
 
 function autoDetect() {
@@ -139,68 +106,33 @@ function autoDetect() {
     return normalize("wx");
   }
   throw new Error(
-    "[promise] 未检测到全局 uni / wx，请先调用 setPlatform(...) 传入平台对象"
+    '[promise] 未检测到全局 uni / wx，请在 uni-app 或微信小程序中调用，或先 setPlatform("uni" / "wx")'
   );
 }
 
-// null = 自动检测；否则是一个返回平台描述的 resolver（支持惰性工厂）
-let resolver = null;
+// null = 自动检测；否则是显式设置的平台描述 { name, api, hints }
+let current = null;
 
-function createResolver(input) {
-  if (input === null || input === undefined || input === "auto") {
-    return null;
-  }
-  if (typeof input === "function") {
-    return () => normalize(input());
-  }
-  const platform = normalize(input);
-  return () => platform;
+/** 设置当前平台；auto / 空值恢复自动检测并返回 null，其余返回平台描述 */
+export function setPlatform(name) {
+  current = isAuto(name) ? null : normalize(name);
+  return current;
 }
 
-/** 设置当前平台；auto / 空值返回 null，其余返回解析后的平台描述 */
-export function setPlatform(input) {
-  resolver = createResolver(input);
-  return resolver ? getPlatform() : null;
-}
-
-/** 恢复 uni / wx 自动检测 */
-export function resetPlatform() {
-  resolver = null;
-  return null;
-}
-
-/** 在同步回调期间临时切换平台，并在结束或抛错时恢复原配置 */
-export function withPlatform(input, callback) {
-  if (typeof callback !== "function") {
-    throw new TypeError("[promise] withPlatform 需要一个回调函数");
-  }
-  const previousResolver = resolver;
-  resolver = createResolver(input);
-  try {
-    return callback();
-  } finally {
-    resolver = previousResolver;
-  }
-}
-
-/** 返回当前平台描述 { name, api, aliases, hints } */
+/** 返回当前平台描述 { name, api, hints } */
 export function getPlatform() {
-  return resolver ? resolver() : autoDetect();
+  return current ?? autoDetect();
 }
 
 function supportsApi(platform, name) {
   if (typeof name !== "string") {
     return false;
   }
-  const key = platform.aliases?.[name] ?? name;
-  if (typeof platform.api?.[key] === "function") {
+  if (typeof platform.api?.[name] === "function") {
     return true;
   }
-  return (
-    name === "getApp" &&
-    (platform.name === "uni" || platform.name === "wx") &&
-    typeof GLOBAL.getApp === "function"
-  );
+  // getApp 是框架级全局函数，不属于 wx / uni 对象
+  return name === "getApp" && typeof GLOBAL.getApp === "function";
 }
 
 /** 检查当前平台对象是否提供指定 API */
@@ -221,34 +153,22 @@ export function canUsePlatformApi(name) {
 }
 
 function resolveMethod(platform, name) {
-  const key = platform.aliases?.[name] ?? name;
-  const raw = platform.api?.[key];
+  const raw = platform.api?.[name];
   if (typeof raw === "function") {
     return { fn: raw.bind(platform.api) };
   }
   // getApp 是框架级全局函数，不属于 wx / uni 对象
-  if (
-    name === "getApp" &&
-    (platform.name === "uni" || platform.name === "wx") &&
-    typeof GLOBAL.getApp === "function"
-  ) {
+  if (name === "getApp" && typeof GLOBAL.getApp === "function") {
     return { fn: GLOBAL.getApp };
   }
   return { fn: undefined, hint: platform.hints?.[name] };
 }
 
 /**
- * 创建一个绑定指定平台的惰性代理。
- * input 可以是 'uni' / 'wx' / 平台对象 / 配置对象 / 返回上述值的函数。
- * 多实例场景（测试、同进程多端）可用它配合 promisify 自行组合。
+ * 创建一个惰性代理：属性函数在**调用时**才通过 resolve() 解析平台。
+ * 代理按属性名缓存函数，调用时以平台对象作为 this。
  */
-export function createPlatformProxy(input) {
-  const resolve = () => {
-    const value = typeof input === "function" ? input() : input;
-    return value === null || value === undefined || value === "auto"
-      ? autoDetect()
-      : normalize(value);
-  };
+function createProxy(resolve) {
   const cache = new Map();
   return new Proxy(Object.create(null), {
     get(_target, property) {
@@ -278,9 +198,15 @@ export function createPlatformProxy(input) {
 }
 
 /**
- * 供各 API 模块 import 的全局惰性代理。
+ * 创建一个绑定指定平台的独立代理，用于多实例或测试。
+ * input 只能是 "uni" / "wx" / "auto" / null。
+ */
+export function createPlatformProxy(input) {
+  return createProxy(() => (isAuto(input) ? autoDetect() : normalize(input)));
+}
+
+/**
+ * 供各 API 模块 import 的全局惰性代理，跟随 setPlatform() 的选择。
  * 各模块 `import { uni } from "../platform"` 后，`uni.xxx` 即走当前平台。
  */
-export const uni = createPlatformProxy(() =>
-  resolver ? resolver() : autoDetect()
-);
+export const uni = createProxy(getPlatform);
