@@ -93,10 +93,6 @@ function resolveMethod(platform, name) {
   if (typeof raw === "function") {
     return { fn: raw.bind(platform.api) };
   }
-  // getApp 是框架级全局函数，不属于 wx / uni 对象
-  if (name === "getApp" && typeof GLOBAL.getApp === "function") {
-    return { fn: GLOBAL.getApp };
-  }
   return { fn: undefined };
 }
 
