@@ -1,12 +1,22 @@
+# 编辑器基础编码风格约定，供各类编辑器 / IDE 自动读取。
+# 只负责缩进、换行符、行尾空白这类书写礼节；代码格式化交给 Biome（见 biome.jsonc）。
+
+# 到本目录为止，不再读取上级目录的 .editorconfig
 root = true
 
+# 对所有文件生效
 [*]
 charset = utf-8
+# 换行统一用 LF，避免 Windows 协作时混入 CRLF 导致整文件 diff
 end_of_line = lf
+# 2 空格缩进，禁用 Tab；需与 Biome 的缩进设置保持一致，否则保存后会出现缩进抖动
 indent_size = 2
 indent_style = space
+# 文件末尾保留换行符
 insert_final_newline = true
+# 保存时去掉行尾多余空格
 trim_trailing_whitespace = true
 
+# Markdown 例外：行尾两个空格表示硬换行，清理会破坏原文排版
 [*.md]
 trim_trailing_whitespace = false
