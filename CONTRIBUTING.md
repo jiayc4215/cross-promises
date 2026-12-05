@@ -46,13 +46,13 @@ pnpm build
 ```text
 .
 ├── src/
-│   ├── index.js          # 公共入口，导出 api 与平台工具
-│   ├── api.js            # 动态 Promise 代理与接口形态判定
+│   ├── index.js          # 公共入口，导出 crossApi、WxRequest 与 canUsePlatformApi
+│   ├── cross-api.js      # 动态 Promise 代理与接口形态判定
 │   ├── platform.js       # uni / wx 惰性代理与能力检测
 │   ├── utils.js          # mountTaskMethodToPromise
 │   └── WxRequest/        # 独立请求客户端
 ├── test/
-│   ├── api.test.js       # 动态代理测试
+│   ├── cross-api.test.js # 动态代理测试
 │   ├── platform.test.js  # 平台层测试
 │   └── wx-request.test.js # 请求客户端测试
 ├── .github/workflows/
@@ -85,10 +85,10 @@ pnpm build
 本库没有 API 名单，平台新增接口**不需要改动代码**，直接在业务侧调用：
 
 ```js
-await api.whateverNewApi({ ... });
+await crossApi.whateverNewApi({ ... });
 ```
 
-只有两种情况需要动 `src/api.js`：
+只有两种情况需要动 `src/cross-api.js`：
 
 1. 新接口同步返回或返回实例，但名字不符合 `*Sync` / `*Manager` / `create*` 约定 —— 追加到 `NON_PROMISE_APIS`，否则会被包成永不 settle 的 Promise。
 2. 新接口名字像实例方法、实际有 `success` / `fail`（如已有的 `createPushMessage`）—— 追加到 `PROMISE_APIS`。
@@ -97,7 +97,7 @@ await api.whateverNewApi({ ... });
 
 ### 接口形态判定
 
-`src/api.js` 的 `isNonPromiseApi()` 按平台命名约定判定，命中即不做 Promise 化：
+`src/cross-api.js` 的 `isNonPromiseApi()` 按平台命名约定判定，命中即不做 Promise 化：
 
 | 形态                                 | 处理                              | 原因                   |
 | ------------------------------------ | --------------------------------- | ---------------------- |
@@ -105,23 +105,23 @@ await api.whateverNewApi({ ... });
 | `on*` / `off*`、`$*`（uni 事件总线） | 拒绝代理                          | 事件订阅不是一次性完成 |
 | 其余（含 `success` / `fail` 选项）   | 包装成 Promise                    | 回调式 API 的标准形态  |
 
-新增或调整判定规则时，必须同时补 `test/api.test.js` 用例：测试在 `globalThis` 上挂 `uni` / `wx` 桩对象并配合 `setPlatform("wx")`，不依赖真实小程序环境。
+新增或调整判定规则时，必须同时补 `test/cross-api.test.js` 用例：测试在 `globalThis` 上挂 `uni` / `wx` 桩对象，自动检测会直接选中它，不依赖真实小程序环境。
 
 ### task API
 
-task 方法由 `mountTaskMethodToPromise` 在 `api.js` 内统一挂载：平台返回什么就挂什么，新增 task 类接口同样无需登记。修改该函数时请覆盖「无 task」场景，确保普通接口的 Promise 不会多出 `abort`。
+task 方法由 `mountTaskMethodToPromise` 在 `cross-api.js` 内统一挂载：平台返回什么就挂什么，新增 task 类接口同样无需登记。修改该函数时请覆盖「无 task」场景，确保普通接口的 Promise 不会多出 `abort`。
 
 ### 平台兼容
 
-`src/api.js` 通过 `src/platform.js` 的 `uni` 惰性代理取函数，不直接读取全局 `wx` / `uni`。代理在调用时解析平台，优先 `uni`，其次 `wx`；使用者也可通过 `setPlatform("uni" / "wx")` 显式指定。
+`src/cross-api.js` 通过 `src/platform.js` 的 `uni` 惰性代理取函数，不直接读取全局 `wx` / `uni`。代理在调用时解析平台，优先 `uni`，其次 `wx`；没有全局平台开关，也没有绑定平台的代理，需要绕过 `uni` 直接调 `wx` 时请直接使用全局 `wx`。
 
-若某接口在微信端没有对应实现，在 `src/platform.js` 的 `WX_HINTS` 中补充替代建议，该文案会被 `UnsupportedApiError` 带出。新增接口改动后，请在 `CHANGELOG.md` 的「未发布」中记录。
+若某接口在微信端没有对应实现，无需在库内登记替代建议：`UnsupportedApiError` 只表示「当前平台不支持」，替代方案由业务侧决定。`UnsupportedApiError` 与 `NonPromiseApiError` 都是内部错误类型，不从入口导出，测试与业务侧按 `error.name` 与字段断言。新增接口改动后，请在 `CHANGELOG.md` 的「未发布」中记录。
 
 ## 测试与代码风格
 
 - 使用 ESM JavaScript，保持既有 2 空格缩进和双引号风格。
 - 新测试放在 `test/`，使用 `node:assert/strict` 和 `node:test`；测试文件由 `pnpm test`（`node --test`）自动发现。
-- 修改平台状态或全局 `uni` / `wx` 时，务必在测试结束后调用 `setPlatform("auto")` 并恢复全局状态，避免污染后续测试。
+- 修改全局 `uni` / `wx` 时，务必在测试结束后恢复全局状态，避免污染后续测试。
 - 仅在必要时添加注释；保留已有的兼容性说明和 Biome 忽略注释，除非同时消除其根因。
 
 ## 提交 Pull Request

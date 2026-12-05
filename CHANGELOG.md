@@ -6,19 +6,21 @@
 
 ### 破坏性变更
 
-- 入口改为动态 Promise 代理 `api`，不再提供 152 个 API 具名导出（如 `getSystemInfo`）；升级后改为 `api.getSystemInfo()`。
+- 入口改为动态 Promise 代理 `crossApi`，不再提供 152 个 API 具名导出（如 `getSystemInfo`）；升级后改为 `crossApi.getSystemInfo()`。
 - 删除 `promisify`、`noop` 及全部单 API 模块目录：接口形态改由命名约定在运行时判定，平台新增接口无需升级本库。
-- 同步返回、返回实例与事件订阅类接口不再由库代理，调用 `api.createCanvasContext()` 会抛 `NonPromiseApiError`，请直接使用全局 `wx` / `uni`。
+- 同步返回、返回实例与事件订阅类接口不再由库代理，调用 `crossApi.createCanvasContext()` 会抛 `NonPromiseApiError`，请直接使用全局 `wx` / `uni`。
 
 ### 新增
 
-- 新增 `src/api.js`：导出 `api`、`createApi(name)` 与 `NonPromiseApiError`，按 `*Sync` / `*Manager` / `create*` / `on*` / `off*` / `$*` 约定区分回调式接口，另有 `NON_PROMISE_APIS`、`PROMISE_APIS` 两份最小例外表。
+- 新增 `src/cross-api.js`：导出 `crossApi`（`NonPromiseApiError` 仅内部使用），按 `*Sync` / `*Manager` / `create*` / `on*` / `off*` / `$*` 约定区分回调式接口，另有 `NON_PROMISE_APIS`、`PROMISE_APIS` 两份最小例外表。
 - task 方法（`abort`、进度、响应头、chunk 监听）改为自动挂载，不再依赖 task 名单。
 
 ### 变更
 
-- `src/platform.js` 收敛为只支持 `uni` 与 `wx`：移除自定义平台对象、方法名别名（`WX_ALIASES` / `aliases`）、自定义 `hints` 与惰性工厂入参，并移除 `resetPlatform()` 与 `withPlatform()`；`setPlatform` / `createPlatformProxy` 只接受 `"uni"`、`"wx"` 或 `"auto"` / 空值，其他入参抛 `TypeError`，回到自动检测统一用 `setPlatform("auto")`。
-- 导出口径收敛为 11 项：`api`、`createApi`、`NonPromiseApiError`、`WxRequest` 与 7 个平台工具。
+- `src/platform.js` 收敛为只支持 `uni` 与 `wx`：移除自定义平台对象、方法名别名（`WX_ALIASES` / `aliases`）、自定义 `hints` 与惰性工厂入参，并移除 `resetPlatform()`、`withPlatform()`、`setPlatform()` 与 `createPlatformProxy()`；平台改为每次调用时自动检测（`uni` > `wx`），需要绕过 `uni` 直接调 `wx` 时使用全局 `wx`。
+- 移除 `createApi()`：`crossApi` 只保留一个自动检测平台的单例代理，不再支持绑定平台的独立实例。
+- 删除 `WX_HINTS` 与 `UnsupportedApiError.hint`：缺失接口只表达「当前平台不支持」，仅保留 `api`、`platform` 两个字段，替代方案由业务侧决定；平台描述同步简化为 `{ name, api }`。
+- 导出口径收敛为 3 项：`crossApi`、`WxRequest` 与 `canUsePlatformApi`；`UnsupportedApiError` 与 `NonPromiseApiError` 改为内部错误类型，`getPlatform` 不再导出、`hasPlatformApi` 删除，均不属于公共 API。
 
 ### 文档
 

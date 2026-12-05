@@ -9,7 +9,7 @@
  * 由业务直接调用全局 wx / uni，库不代劳、也不伪造。
  */
 
-import { createPlatformProxy, uni } from "./platform.js";
+import { uni } from "./platform.js";
 import { mountTaskMethodToPromise } from "./utils.js";
 
 /**
@@ -35,8 +35,8 @@ const NON_PROMISE_APIS = new Set([
 /** 反向例外：名字像「返回实例」，实际是回调式 API */
 const PROMISE_APIS = new Set(["createPushMessage"]);
 
-/** 访问了不能 Promise 化的接口 */
-export class NonPromiseApiError extends Error {
+/** 访问了不能 Promise 化的接口（内部错误类型，不对外导出） */
+class NonPromiseApiError extends Error {
   constructor(name) {
     super(
       `[promise] ${name}() 不是回调式 API（同步返回、返回实例或事件订阅），本库不做 Promise 化。` +
@@ -115,36 +115,27 @@ function createPromiseApi(fn) {
   };
 }
 
+const cache = new Map();
+
 /**
- * 创建 Promise 代理。不传参时跟随 setPlatform() 的全局状态，
- * 传入 "uni" / "wx" 时绑定到该平台（用于测试或多实例）。
+ * 全局 Promise 代理：平台在每次调用时自动检测（uni > wx），库内只有这一个实例，
+ * 不提供绑定平台的变体。业务代码从这里调用任意平台 API。
  */
-export function createApi(input) {
-  const source =
-    input === undefined || input === null || input === "auto"
-      ? uni
-      : createPlatformProxy(input);
-  const cache = new Map();
-
-  return new Proxy(Object.create(null), {
-    get(_target, name) {
-      // 避免代理被当成 thenable / 被 JSON 序列化时产生意外调用
-      if (typeof name !== "string" || name === "then" || name === "toJSON") {
-        return;
-      }
-      let fn = cache.get(name);
-      if (!fn) {
-        fn = isNonPromiseApi(name)
-          ? () => {
-              throw new NonPromiseApiError(name);
-            }
-          : createPromiseApi(source[name]);
-        cache.set(name, fn);
-      }
-      return fn;
-    },
-  });
-}
-
-/** 全局 Promise 代理，业务代码从这里调用任意平台 API */
-export const api = createApi();
+export const crossApi = new Proxy(Object.create(null), {
+  get(_target, name) {
+    // 避免代理被当成 thenable / 被 JSON 序列化时产生意外调用
+    if (typeof name !== "string" || name === "then" || name === "toJSON") {
+      return;
+    }
+    let fn = cache.get(name);
+    if (!fn) {
+      fn = isNonPromiseApi(name)
+        ? () => {
+            throw new NonPromiseApiError(name);
+          }
+        : createPromiseApi(uni[name]);
+      cache.set(name, fn);
+    }
+    return fn;
+  },
+});

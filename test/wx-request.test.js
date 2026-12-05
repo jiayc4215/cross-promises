@@ -1,20 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { setPlatform } from "../src/platform.js";
 import WxRequest from "../src/WxRequest/index.js";
 
 // platform.js 在调用时才解析平台，所以这里挂 globalThis 上的桩对象即可模拟运行环境
-function stubGlobalUni(api) {
+function stubGlobalUni(platform) {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "uni");
   Object.defineProperty(globalThis, "uni", {
     configurable: true,
-    value: api,
+    value: platform,
     writable: true,
   });
-  setPlatform("uni");
 
   return () => {
-    setPlatform("auto");
     if (descriptor) {
       Object.defineProperty(globalThis, "uni", descriptor);
     } else {
@@ -136,7 +133,7 @@ test("upload parses JSON response data and uses uploadFile", async () => {
   }
 });
 
-test("default adapter follows the currently selected platform", async () => {
+test("default adapter follows the auto-detected platform", async () => {
   let received;
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, "wx");
   Object.defineProperty(globalThis, "wx", {
@@ -149,14 +146,12 @@ test("default adapter follows the currently selected platform", async () => {
     },
     writable: true,
   });
-  setPlatform("wx");
 
   try {
     const result = await new WxRequest({ isLoading: false }).get("/native");
     assert.equal(received.url, "/native");
     assert.equal(result.data, "ok");
   } finally {
-    setPlatform("auto");
     if (descriptor) {
       Object.defineProperty(globalThis, "wx", descriptor);
     } else {
